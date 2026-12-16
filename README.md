@@ -76,11 +76,12 @@ get_verdict("logo-v1")   # "accepted" | "rejected" | "inconclusive"
 ## Deployment (Studionet)
 
 - Contract: `contracts/acceptance_gate.py`
-- Address: _filled in after deployment_
-- Deploy transaction: _filled in after deployment_
+- Address: `0xDd910162415142A8681E2E3D14927c7e10e67b5C`
+- Deploy transaction: `0x2159ddffe167317932115cbc9aa4e13f08dda8e86d6e44301ae9312d35e4a152`
 - Live verification: a demo gate judging this README against three
-  documentation criteria — see the transaction history of the
-  deployed contract.
+  documentation criteria returned verdict `accepted` with 3/3 criteria
+  passing (adjudicate transaction
+  `0xe5cf6e30da05c0340ed87127df3391dac13c073544f85ee1f43364c39fec2bcc`).
 
 ## Tests
 
