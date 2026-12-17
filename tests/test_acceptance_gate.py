@@ -31,11 +31,43 @@ class _VM:
     UserError = _UserError
     Return = object
 
+    @staticmethod
+    def run_nondet_unsafe(leader_fn, validator_fn):
+        return leader_fn()
+
+
+class _Sender:
+    as_hex = "0x0000000000000000000000000000000000000001"
+
+
+class _Message:
+    sender_address = _Sender()
+
+
+class _Page:
+    body = b"evidence page"
+
+
+class _Web:
+    @staticmethod
+    def get(url):
+        return _Page()
+
+
+class _Nondet:
+    web = _Web()
+
+    @staticmethod
+    def exec_prompt(prompt, response_format=None):
+        return {"results": ["pass"]}
+
 
 class _GL:
     Contract = _Contract
     public = _Public
     vm = _VM
+    message = _Message()
+    nondet = _Nondet()
 
 
 genlayer.gl = _GL
@@ -47,6 +79,7 @@ sys.modules["genlayer"] = genlayer
 sys.path.insert(0, "contracts")
 
 from acceptance_gate import (  # noqa: E402
+    AcceptanceGate,
     _judgments_equivalent,
     _normalize_judgment,
     _parse_criteria,
@@ -114,6 +147,41 @@ def test_equivalence_allows_one_criterion_drift():
 def test_equivalence_rejects_off_enum_leader():
     leader = {"verdict": "hacked", "passes": 3}
     assert not _judgments_equivalent(leader, {"verdict": "accepted", "passes": 3})
+
+
+def _new_gate_contract():
+    contract = AcceptanceGate()
+    contract.gates = {}
+    contract.gate_ids = []
+    return contract
+
+
+def test_padded_gate_id_writes_under_stripped_key():
+    # Regression: adjudicate(' g ') used to write the verdict under the
+    # padded key while getters read 'g', leaving the verdict blank and
+    # allowing a second adjudication.
+    contract = _new_gate_contract()
+    contract.create_gate("g", "Delivery", "work is done")
+    contract.submit_evidence("g", "https://example.com/evidence")
+    contract.adjudicate(" g ")
+    assert contract.get_verdict("g") == "accepted"
+    assert contract.get_verdict(" g ") == "accepted"
+    assert list(contract.gates) == ["g"]
+    for padded in ("g", " g "):
+        try:
+            contract.adjudicate(padded)
+        except _UserError:
+            continue
+        raise AssertionError("gate adjudicated twice")
+
+
+def test_padded_submit_evidence_writes_under_stripped_key():
+    contract = _new_gate_contract()
+    contract.create_gate("g", "Delivery", "work is done")
+    contract.submit_evidence(" g ", "https://example.com/evidence")
+    assert list(contract.gates) == ["g"]
+    contract.adjudicate("g")
+    assert contract.get_verdict("g") == "accepted"
 
 
 if __name__ == "__main__":

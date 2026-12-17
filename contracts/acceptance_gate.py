@@ -111,6 +111,7 @@ class AcceptanceGate(gl.Contract):
     @gl.public.write
     def submit_evidence(self, gate_id: str, evidence_url: str) -> None:
         """Attach (or replace, before adjudication) the evidence URL."""
+        gate_id = gate_id.strip()
         record = self._load(gate_id)
         if record["status"] == "adjudicated":
             raise gl.vm.UserError("gate already adjudicated")
@@ -126,6 +127,7 @@ class AcceptanceGate(gl.Contract):
     @gl.public.write
     def adjudicate(self, gate_id: str) -> None:
         """Judge the evidence against the frozen criteria by consensus."""
+        gate_id = gate_id.strip()
         record = self._load(gate_id)
         if record["status"] == "adjudicated":
             raise gl.vm.UserError("gate already adjudicated")

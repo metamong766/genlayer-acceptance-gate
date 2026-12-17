@@ -76,17 +76,29 @@ get_verdict("logo-v1")   # "accepted" | "rejected" | "inconclusive"
 ## Deployment (Studionet)
 
 - Contract: `contracts/acceptance_gate.py`
-- Address: `0xDd910162415142A8681E2E3D14927c7e10e67b5C`
-- Deploy transaction: `0x2159ddffe167317932115cbc9aa4e13f08dda8e86d6e44301ae9312d35e4a152`
+- Address: `0x80FDC6C18995e5938e09b0162D576E08F3b0b9CA`
+- Deploy transaction: `0xa646de097c3311ec0f69d450cfe1b7ed8019de688854e83592fdfdb948759c1a`
 - Live verification: a demo gate judging this README against three
   documentation criteria returned verdict `accepted` with 3/3 criteria
   passing (adjudicate transaction
-  `0xe5cf6e30da05c0340ed87127df3391dac13c073544f85ee1f43364c39fec2bcc`).
+  `0x8573ea8359a0b1411ad6fae7b5b7e0f94e5e186cc1bf3d93a241b54043685780`).
+- Bug fix (2026-12-17): `submit_evidence` and `adjudicate` now strip
+  `gate_id` before both lookup and write, matching `create_gate` and the
+  getters. Previously `adjudicate(" g ")` wrote the verdict under the
+  padded key while getters read `"g"`, leaving the verdict blank and
+  allowing re-adjudication. Verified live on this deployment: evidence
+  submitted under `padded-gate-check`, adjudicated via
+  `" padded-gate-check "` (transaction
+  `0xdd62c92fbcb2486aab14602b4c6d78d37a92399256d41b99b37d9d29af72b735`),
+  verdict `accepted` readable under both spellings, and a second
+  adjudication attempt was rejected. Regression tests cover this case.
 
 ## Tests
 
 Deterministic logic (criteria parsing, judgment normalization, the
-equivalence rule) is unit-tested with a stubbed GenVM module:
+equivalence rule, and gate_id normalization across create / submit /
+adjudicate / getters) is unit-tested with a stubbed GenVM module
+(11 tests):
 
 ```bash
 python3 tests/test_acceptance_gate.py
