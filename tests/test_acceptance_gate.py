@@ -149,7 +149,17 @@ def test_equivalence_rejects_off_enum_leader():
     assert not _judgments_equivalent(leader, {"verdict": "accepted", "passes": 3})
 
 
+CREATOR = "0x0000000000000000000000000000000000000001"
+DELIVERER = "0x0000000000000000000000000000000000000002"
+STRANGER = "0x0000000000000000000000000000000000000003"
+
+
+def _set_sender(address):
+    genlayer.gl.message.sender_address.as_hex = address
+
+
 def _new_gate_contract():
+    _set_sender(CREATOR)
     contract = AcceptanceGate()
     contract.gates = {}
     contract.gate_ids = []
@@ -161,7 +171,7 @@ def test_padded_gate_id_writes_under_stripped_key():
     # padded key while getters read 'g', leaving the verdict blank and
     # allowing a second adjudication.
     contract = _new_gate_contract()
-    contract.create_gate("g", "Delivery", "work is done")
+    contract.create_gate("g", "Delivery", "work is done", CREATOR)
     contract.submit_evidence("g", "https://example.com/evidence")
     contract.adjudicate(" g ")
     assert contract.get_verdict("g") == "accepted"
@@ -177,13 +187,79 @@ def test_padded_gate_id_writes_under_stripped_key():
 
 def test_padded_submit_evidence_writes_under_stripped_key():
     contract = _new_gate_contract()
-    contract.create_gate("g", "Delivery", "work is done")
+    contract.create_gate("g", "Delivery", "work is done", CREATOR)
     contract.submit_evidence(" g ", "https://example.com/evidence")
     assert list(contract.gates) == ["g"]
     contract.adjudicate("g")
     assert contract.get_verdict("g") == "accepted"
 
 
+
+def test_only_designated_deliverer_can_attach_or_replace_evidence():
+    # Regression: submit_evidence used to check only status and URL
+    # scheme, so an unrelated caller could replace the deliverer's URL
+    # before adjudication and get the gate rejected on substitute
+    # evidence.
+    contract = _new_gate_contract()
+    contract.create_gate("g", "Delivery", "work is done", DELIVERER)
+    _set_sender(STRANGER)
+    try:
+        contract.submit_evidence("g", "https://example.com/substitute")
+    except _UserError:
+        pass
+    else:
+        raise AssertionError("stranger attached evidence")
+    _set_sender(DELIVERER)
+    contract.submit_evidence("g", "https://example.com/real")
+    _set_sender(STRANGER)
+    try:
+        contract.submit_evidence("g", "https://example.com/substitute")
+    except _UserError:
+        pass
+    else:
+        raise AssertionError("stranger replaced evidence")
+    import json as _json
+    assert _json.loads(contract.get_gate("g"))["evidence_url"] == (
+        "https://example.com/real"
+    )
+    # The designated deliverer may still replace their own evidence.
+    _set_sender(DELIVERER)
+    contract.submit_evidence("g", "https://example.com/final")
+    assert _json.loads(contract.get_gate("g"))["evidence_url"] == (
+        "https://example.com/final"
+    )
+
+
+def test_deliverer_address_is_normalized_and_validated():
+    contract = _new_gate_contract()
+    checksummed = "0x00000000000000000000000000000000000000Aa"
+    contract.create_gate("g", "Delivery", "work is done", f" {checksummed} ")
+    _set_sender(checksummed.lower())
+    contract.submit_evidence("g", "https://example.com/real")
+    for bad in ["", "deliverer", "0x1234", "0x" + "0" * 40,
+                "0x" + "z" * 40]:
+        try:
+            contract.create_gate("bad", "Delivery", "work is done", bad)
+        except _UserError:
+            continue
+        raise AssertionError(f"accepted invalid deliverer: {bad!r}")
+
+
+def test_only_creator_or_deliverer_can_adjudicate():
+    contract = _new_gate_contract()
+    contract.create_gate("g", "Delivery", "work is done", DELIVERER)
+    _set_sender(DELIVERER)
+    contract.submit_evidence("g", "https://example.com/real")
+    _set_sender(STRANGER)
+    try:
+        contract.adjudicate("g")
+    except _UserError:
+        pass
+    else:
+        raise AssertionError("stranger adjudicated the gate")
+    _set_sender(CREATOR)
+    contract.adjudicate("g")
+    assert contract.get_verdict("g") == "accepted"
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

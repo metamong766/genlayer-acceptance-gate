@@ -3,8 +3,9 @@
 """AcceptanceGate — criteria-based delivery adjudication primitive.
 
 A payer (or any integrator) opens a *gate*: a fixed list of acceptance
-criteria for a piece of work. The deliverer submits an evidence URL.
-Anyone may then trigger adjudication: validators independently fetch the
+criteria for a piece of work. The designated deliverer submits an
+evidence URL. The creator or the deliverer may then trigger
+adjudication: validators independently fetch the
 evidence, judge every criterion, and reach consensus on a verdict that
 other contracts (escrows, bounty boards, agent marketplaces) can read.
 
@@ -12,6 +13,12 @@ Design notes
 ------------
 * Criteria are frozen at creation time, so the goalposts cannot move
   after work is delivered.
+* The designated deliverer is recorded at creation time, and only that
+  sender may attach or replace the evidence URL. Without this, an
+  unrelated caller could swap in substitute evidence before
+  adjudication and get the gate permanently rejected on evidence the
+  deliverer never submitted. Only the creator or the designated
+  deliverer may trigger adjudication, for the same reason.
 * The non-deterministic block returns a small, comparable shape:
   a verdict from a fixed enum plus a pass count. Free-form reasoning is
   deliberately excluded from the consensus value.
@@ -31,6 +38,22 @@ VERDICTS = ("accepted", "rejected", "inconclusive")
 CRITERION_RESULTS = ("pass", "fail", "unclear")
 MAX_CRITERIA = 8
 MAX_EVIDENCE_CHARS = 12000
+
+
+def _normalize_address(raw: str, field: str) -> str:
+    """Normalize an address for storage and sender comparison.
+
+    Addresses are stored lowercased so a checksummed (mixed-case)
+    spelling recorded at creation still matches the sender address
+    reported by the VM, whatever case each side uses.
+    """
+    value = raw.strip().lower()
+    hex_part = value[2:] if value.startswith("0x") else ""
+    if len(hex_part) != 40 or any(c not in "0123456789abcdef" for c in hex_part):
+        raise gl.vm.UserError(f"{field} must be a 0x-prefixed 20-byte address")
+    if hex_part == "0" * 40:
+        raise gl.vm.UserError(f"{field} must not be the zero address")
+    return value
 
 
 def _parse_criteria(raw: str) -> list:
@@ -86,11 +109,20 @@ class AcceptanceGate(gl.Contract):
     # -- deterministic state transitions --------------------------------
 
     @gl.public.write
-    def create_gate(self, gate_id: str, title: str, criteria: str) -> None:
-        """Open a gate. `criteria` is a pipe-separated list, frozen here."""
+    def create_gate(
+        self, gate_id: str, title: str, criteria: str, deliverer: str
+    ) -> None:
+        """Open a gate. `criteria` is a pipe-separated list, frozen here.
+
+        `deliverer` is the only address allowed to attach or replace
+        the evidence URL, recorded here so nobody else can substitute
+        evidence before adjudication.
+        """
         gate_id = gate_id.strip()
         if not gate_id:
             raise gl.vm.UserError("gate_id is required")
+        if not title.strip():
+            raise gl.vm.UserError("title is required")
         if self.gates.get(gate_id, ""):
             raise gl.vm.UserError(f"gate already exists: {gate_id}")
         parsed = _parse_criteria(criteria)
@@ -98,7 +130,8 @@ class AcceptanceGate(gl.Contract):
             "id": gate_id,
             "title": title.strip(),
             "criteria": parsed,
-            "creator": gl.message.sender_address.as_hex,
+            "creator": gl.message.sender_address.as_hex.lower(),
+            "deliverer": _normalize_address(deliverer, "deliverer"),
             "evidence_url": "",
             "status": "open",
             "verdict": "",
@@ -110,9 +143,18 @@ class AcceptanceGate(gl.Contract):
 
     @gl.public.write
     def submit_evidence(self, gate_id: str, evidence_url: str) -> None:
-        """Attach (or replace, before adjudication) the evidence URL."""
+        """Attach (or replace, before adjudication) the evidence URL.
+
+        Only the designated deliverer recorded at gate creation may do
+        this; checking status and URL scheme alone would let any
+        unrelated caller replace the deliverer's evidence.
+        """
         gate_id = gate_id.strip()
         record = self._load(gate_id)
+        if gl.message.sender_address.as_hex.lower() != record.get("deliverer", ""):
+            raise gl.vm.UserError(
+                "only the designated deliverer can submit evidence"
+            )
         if record["status"] == "adjudicated":
             raise gl.vm.UserError("gate already adjudicated")
         url = evidence_url.strip()
@@ -129,6 +171,11 @@ class AcceptanceGate(gl.Contract):
         """Judge the evidence against the frozen criteria by consensus."""
         gate_id = gate_id.strip()
         record = self._load(gate_id)
+        sender = gl.message.sender_address.as_hex.lower()
+        if sender not in (record.get("creator", ""), record.get("deliverer", "")):
+            raise gl.vm.UserError(
+                "only the creator or the designated deliverer can adjudicate"
+            )
         if record["status"] == "adjudicated":
             raise gl.vm.UserError("gate already adjudicated")
         if not record["evidence_url"]:
